@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>像素西部决斗</title>
+    <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #2c2c2c;
+            --panel-bg: #e6b87e;
+            --card-bg: #fff8dc;
+            --border-color: #3e2723;
+            --ready-green: #2ecc71;
+            --danger-red: #c0392b;
+            --gun-metal: #2c3e50;
+        }
+        
+        body, html {
+            margin: 0; padding: 0; height: 100%;
+            font-family: 'VT323', monospace;
+            background-color: var(--bg-color);
+            overflow: hidden;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            image-rendering: pixelated; 
+        }
+
+        .screen {
+            position: absolute; width: 100%; height: 100%;
+            display: none; flex-direction: column; 
+            align-items: center; justify-content: center;
+        }
+        .active { display: flex; }
+
+        /* --- 调试条 --- */
+        #debug-bar {
+            position: absolute; top: 0; width: 100%;
+            background: rgba(0,0,0,0.5); color: #fff; font-size: 10px;
+            text-align: center; z-index: 1000; pointer-events: none;
+        }
+
+        /* --- 升级版牛仔 (带手臂和枪) --- */
+        .cowboy-wrapper {
+            position: absolute; bottom: 30%;
+            width: 60px; height: 100px;
+            transition: all 0.2s;
+        }
+        
+        .cowboy-body {
+            width: 50px; height: 90px;
+            background: var(--char-color, #5a3a28);
+            border: 3px solid #000;
+            position: relative;
+            z-index: 1;
+        }
+        /* 帽子 */
+        .cowboy-body::before {
+            content: ''; position: absolute;
+            top: -12px; left: -8px; width: 66px; height: 12px;
+            background: #3e2723; border: 3px solid #000;
+        }
+        /* 眼睛 */
+        .cowboy-body::after {
+            content: ''; position: absolute;
+            top: 15px; left: 32px; width: 5px; height: 5px;
+            background: #000; box-shadow: -22px 0 0 #000;
+        }
+
+        /* 手臂与枪 */
+        .arm-group {
+            position: absolute; top: 40px;
+            width: 40px; height: 12px;
+            transform-origin: left center;
+            z-index: 2;
+            transition: transform 0.1s;
+        }
+        /* 我方手臂在右侧，敌方在左侧 */
+        .p1-side .arm-group { right: -35px; transform: rotate(10deg); }
+        .p1-side .cowboy-body::after { left: 32px; box-shadow: -22px 0 0 #000; } /* 眼睛朝右 */
+
+        .p2-side .arm-group { left: -35px; transform: rotate(-10deg); }
+        .p2-side .cowboy-body::after { left: 10px; box-shadow: 22px 0 0 #000; } /* 眼睛朝左 */
+
+        /* 枪身 */
+        .gun {
+            width: 100%; height: 100%;
+            background: var(--gun-metal); border: 2px solid #000;
+            position: relative;
+        }
+        /* 枪口火光 (默认隐藏) */
+        .muzzle-flash {
+            position: absolute; width: 30px; height: 30px;
+            background: #f1c40f;
+            border: 2px solid #e74c3c;
+            display: none;
+        }
+        .p1-side .muzzle-flash { right: -30px; top: -10px; clip-path: polygon(0% 20%, 60% 20%, 100% 50%, 60% 80%, 0% 80%); }
+        .p2-side .muzzle-flash { left: -30px; top: -10px; clip-path: polygon(100% 20%, 40% 20%, 0% 50%, 40% 80%, 100% 80%); }
+
+        /* --- 动画关键帧 --- */
+        
+        /* 1. 开火动作 (后坐力) */
+        @keyframes recoil-p1 {
+            0% { transform: rotate(10deg); }
+            10% { transform: rotate(-20deg) translateX(-5px); } /* 枪口上扬后缩 */
+            100% { transform: rotate(10deg); }
+        }
+        @keyframes recoil-p2 {
+            0% { transform: rotate(-10deg); }
+            10% { transform: rotate(20deg) translateX(5px); }
+            100% { transform: rotate(-10deg); }
+        }
+
+        /* 2. 死亡动画 (戏剧性倒地) */
+        @keyframes dramatic-death {
+            0% { transform: translateX(0) rotate(0); filter: none; }
+            20% { transform: translateX(-10px) rotate(-10deg); filter: grayscale(50%); } /* 被击中后退 */
+            50% { transform: translateX(-15px) translateY(20px) rotate(-45deg); } /* 膝盖跪地 */
+            100% { transform: translateX(-20px) translateY(60px) rotate(-90deg); filter: grayscale(100%) brightness(0.5); opacity: 0.8;} /* 彻底倒下 */
+        }
+        /* 敌方倒地镜像 */
+        @keyframes dramatic-death-mirror {
+            0% { transform: translateX(0) rotate(0); filter: none; }
+            20% { transform: translateX(10px) rotate(10deg); filter: grayscale(50%); }
+            100% { transform: translateX(20px) translateY(60px) rotate(90deg); filter: grayscale(100%) brightness(0.5); opacity: 0.8;}
+        }
+
+        /* 应用动画的类 */
+        .anim-shoot-p1 .arm-group { animation: recoil-p1 0.2s; }
+        .anim-shoot-p1 .muzzle-flash { display: block; }
+        
+        .anim-shoot-p2 .arm-group { animation: recoil-p2 0.2s; }
+        .anim-shoot-p2 .muzzle-flash { display: block; }
+
+        .anim-die-p1 { animation: dramatic-death 0.8s forwards ease-in; }
+        .anim-die-p2 { animation: dramatic-death-mirror 0.8s forwards ease-in; }
+
+
+        /* --- 界面布局优化 --- */
+        
+        /* 设置 & 大厅 (复用之前的样式，略做调整) */
+        #setup-screen, #lobby-screen { background: var(--bg-color); z-index: 50; }
+        .setup-box {
+            background: var(--panel-bg); padding: 20px;
+            border: 4px solid var(--border-color);
+            text-align: center; width: 85%; max-width: 320px;
+            box-shadow: 10px 10px 0 #000;
+        }
+        .btn-main, .ready-btn { 
+            cursor: pointer; font-family: 'VT323'; border: 3px solid #000; 
+            box-shadow: 3px 3px 0 #000;
+        }
+        
+        /* --- 游戏场地 (Arena) --- */
+        #game-screen {
+            background: linear-gradient(to bottom, #87CEEB 55%, #c79356 55%);
+            position: relative;
+        }
+        
+        /* 场地上的牛仔位置 */
+        #game-cowboy-1 { left: 10%; bottom: 35%; transform: scale(1.8); } /* 我在左边 */
+        #game-cowboy-2 { right: 10%; bottom: 35%; transform: scale(1.6); } /* 敌人在右边，略小增加透视感 */
+
+        /* 顶部信息栏 */
+        #top-hud {
+            position: absolute; top: 10%; width: 100%; text-align: center;
+            font-size: 3rem; color: #fff; text-shadow: 3px 3px 0 #000;
+            z-index: 10; pointer-events: none;
+        }
+
+        /* 底部开火控制区 */
+        #control-deck {
+            position: absolute; bottom: 0; width: 100%; height: 30%;
+            display: flex; justify-content: center; align-items: center;
+            background: linear-gradient(to top, rgba(0,0,0,0.8), transparent);
+            z-index: 20;
+        }
+
+        /* 大大的开火按钮 */
+        #btn-fire {
+            width: 100px; height: 100px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 30% 30%, #e74c3c, #c0392b);
+            border: 4px solid #fff;
+            box-shadow: 0 10px 0 #7f2b20, 0 10px 20px rgba(0,0,0,0.5);
+            color: #fff; font-family: 'VT323'; font-size: 2rem;
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer; user-select: none;
+            transition: transform 0.1s;
+            text-shadow: 1px 1px 0 #000;
+        }
+        #btn-fire:active {
+            transform: translateY(10px);
+            box-shadow: 0 0 0 #7f2b20, inset 0 5px 10px rgba(0,0,0,0.5);
+            background: #962d22;
+        }
+        /* 禁用状态 (未开始时) */
+        #btn-fire.disabled {
+            filter: grayscale(100%); cursor: not-allowed; opacity: 0.6;
+        }
+
+        /* 状态变色 */
+        .state-draw #game-screen { background: #e74c3c !important; }
+        
+        /* 复用之前的 CSS 类 */
+        .screen { display: none; }
+        .active { display: flex; }
+        input { font-family: 'VT323'; font-size: 1.5rem; text-align: center; margin: 10px 0; }
+        .color-row { display: flex; gap: 10px; justify-content: center; margin: 15px 0;}
+        .c-btn { width: 30px; height: 30px; border: 2px solid #fff; }
+        .c-btn.selected { border: 3px solid #000; transform: scale(1.2); }
+        /* 大厅卡片样式复用...略微简化 */
+        .lobby-container { display: flex; gap: 10px; width: 90%; justify-content: center; margin-top: 20px;}
+        .player-card { background: #fff8dc; border: 3px solid #3e2723; padding: 10px; text-align: center; width: 45%; }
+        .player-card.is-ready { border-color: var(--ready-green); }
+
+    </style>
+</head>
+<body>
+
+    <div id="debug-bar">Ver 2.0 | Socket: Init...</div>
+
+    <div id="setup-screen" class="screen active">
+        <div class="setup-box">
+            <h1>西部登记处</h1>
+            <input type="text" id="inp-name" placeholder="输入你的大名" maxlength="6">
+            <div class="color-row">
+                <div class="c-btn selected" style="background:#5a3a28" onclick="selColor(this, '#5a3a28')"></div>
+                <div class="c-btn" style="background:#2980b9" onclick="selColor(this, '#2980b9')"></div>
+                <div class="c-btn" style="background:#27ae60" onclick="selColor(this, '#27ae60')"></div>
+                <div class="c-btn" style="background:#8e44ad" onclick="selColor(this, '#8e44ad')"></div>
+            </div>
+            <button class="btn-main" onclick="joinGame()" style="font-size:1.5rem; padding:5px 20px; margin-top:10px;">加入酒馆</button>
+        </div>
+    </div>
+
+    <div id="lobby-screen" class="screen">
+        <h2 style="color:#fff; text-shadow:2px 2px 0 #000">决斗酒馆</h2>
+        <div style="color:#e6b87e; border:2px dashed #e6b87e; padding:10px; width:80%; text-align:center;">
+            见 <span style="color:#ff5252">DRAW!</span> 点击红色按钮
+        </div>
+        <div class="lobby-container">
+            <div id="card-p1" class="player-card">
+                <div id="name-p1">我</div>
+                <div id="status-p1" style="color:#999">...</div>
+                <button class="ready-btn" onclick="sendReady()" id="btn-ready" style="width:100%; margin-top:5px;">准备</button>
+            </div>
+            <div style="color:#fff; align-self:center; font-size:2rem;">VS</div>
+            <div id="card-p2" class="player-card">
+                <div id="name-p2">等待...</div>
+                <div id="status-p2">...</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="game-screen" class="screen">
+        
+        <div id="top-hud">稳住...</div>
+
+        <div id="game-cowboy-1" class="cowboy-wrapper p1-side">
+            <div class="cowboy-body"></div>
+            <div class="arm-group">
+                <div class="gun"><div class="muzzle-flash"></div></div>
+            </div>
+        </div>
+
+        <div id="game-cowboy-2" class="cowboy-wrapper p2-side">
+            <div class="cowboy-body"></div>
+            <div class="arm-group">
+                <div class="gun"><div class="muzzle-flash"></div></div>
+            </div>
+        </div>
+
+        <div id="control-deck">
+            <div id="btn-fire">BANG!</div>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        let myColor = '#5a3a28';
+        const debugBar = document.getElementById('debug-bar');
+        
+        // --- 核心逻辑 ---
+
+        socket.on('connect', () => debugBar.innerText = `Socket OK: ${socket.id}`);
+        socket.on('disconnect', () => alert("掉线了，请刷新"));
+        socket.on('force_reload', () => location.reload()); // 服务器重启防呆
+
+        function selColor(el, color) {
+            document.querySelectorAll('.c-btn').forEach(b => b.classList.remove('selected'));
+            el.classList.add('selected');
+            myColor = color;
+        }
+
+        function joinGame() {
+            const name = document.getElementById('inp-name').value.trim() || '牛仔';
+            socket.emit('join_game', { name, color: myColor });
+            switchScreen('lobby-screen');
+        }
+
+        function sendReady() {
+            socket.emit('player_ready');
+            document.getElementById('btn-ready').innerText = "...";
+        }
+
+        // --- 开火逻辑 (绑定到红色按钮) ---
+        const fireBtn = document.getElementById('btn-fire');
+        
+        // 支持触摸和鼠标点击
+        fireBtn.addEventListener('mousedown', handleFire);
+        fireBtn.addEventListener('touchstart', (e) => { e.preventDefault(); handleFire(); });
+
+        function handleFire() {
+            // 发送给服务器
+            socket.emit('fire');
+            
+            // 本地立即播放动画 (提升手感)
+            playShootAnim('game-cowboy-1', 'anim-shoot-p1');
+        }
+
+        // --- 渲染与动画 ---
+
+        function playShootAnim(elementId, animClass) {
+            const el = document.getElementById(elementId);
+            el.classList.remove(animClass);
+            void el.offsetWidth; // 触发重绘，允许重复播放动画
+            el.classList.add(animClass);
+            
+            // 动画结束后移除类 (虽然对于单次开火不重要，但好习惯)
+            setTimeout(() => el.classList.remove(animClass), 200);
+        }
+
+        socket.on('update_lobby', (players) => {
+            const me = players.find(p => p.id === socket.id);
+            const op = players.find(p => p.id !== socket.id);
+
+            if (me) {
+                document.getElementById('name-p1').innerText = me.name;
+                document.getElementById('status-p1').innerText = me.isReady ? "READY" : "未准备";
+                document.getElementById('card-p1').className = me.isReady ? "player-card is-ready" : "player-card";
+                document.getElementById('btn-ready').innerText = me.isReady ? "取消" : "准备";
+                document.getElementById('btn-ready').style.background = me.isReady ? "#2ecc71" : "#fff";
+                
+                // 设置游戏内颜色
+                document.querySelector('#game-cowboy-1 .cowboy-body').style.setProperty('--char-color', me.color);
+            }
+
+            if (op) {
+                document.getElementById('name-p2').innerText = op.name;
+                document.getElementById('status-p2').innerText = op.isReady ? "READY" : "等待中";
+                document.getElementById('card-p2').className = op.isReady ? "player-card is-ready" : "player-card";
+                document.querySelector('#game-cowboy-2 .cowboy-body').style.setProperty('--char-color', op.color);
+            } else {
+                document.getElementById('name-p2').innerText = "等待对手...";
+                document.getElementById('status-p2').innerText = "...";
+                document.getElementById('card-p2').className = "player-card";
+            }
+        });
+
+        socket.on('game_start', () => {
+            switchScreen('game-screen');
+            document.getElementById('top-hud').innerText = "稳住...";
+            document.body.className = '';
+            
+            // 重置动画状态
+            const c1 = document.getElementById('game-cowboy-1');
+            const c2 = document.getElementById('game-cowboy-2');
+            c1.classList.remove('anim-die-p1', 'anim-shoot-p1');
+            c2.classList.remove('anim-die-p2', 'anim-shoot-p2');
+            
+            // 恢复透明度 (因为死亡动画会变暗)
+            c1.style.opacity = 1; c1.style.filter = 'none'; c1.style.transform = 'scale(1.8)';
+            c2.style.opacity = 1; c2.style.filter = 'none'; c2.style.transform = 'scale(1.6)';
+        });
+
+        socket.on('signal', (msg) => {
+            document.body.className = 'state-draw';
+            document.getElementById('top-hud').innerText = msg;
+        });
+
+        socket.on('game_over', (data) => {
+            const hud = document.getElementById('top-hud');
+            
+            if (data.result === 'win') {
+                hud.innerText = "胜者！WINNER！";
+                // 我赢了 -> 我开枪(补刀动画)，对手倒下
+                playShootAnim('game-cowboy-1', 'anim-shoot-p1');
+                document.getElementById('game-cowboy-2').classList.add('anim-die-p2');
+            } else {
+                hud.innerText = data.reason === 'self_foul' ? "走火！你输了！" : "你死了... R.I.P";
+                // 我输了 -> 对手开枪，我倒下
+                playShootAnim('game-cowboy-2', 'anim-shoot-p2'); // 播放对手开火动画
+                document.getElementById('game-cowboy-1').classList.add('anim-die-p1');
+            }
+        });
+
+        socket.on('reset_game', () => {
+            document.body.className = '';
+            switchScreen('lobby-screen');
+        });
+        
+        socket.on('error_msg', (msg) => alert(msg));
+
+        function switchScreen(id) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            document.getElementById(id).classList.add('active');
+        }
+    </script>
+</body>
+</html>
